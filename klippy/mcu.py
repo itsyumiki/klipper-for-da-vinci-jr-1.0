@@ -3,7 +3,7 @@
 # Copyright (C) 2016-2026  Kevin O'Connor <kevin@koconnor.net>
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-import sys, os, zlib, logging, math, struct
+import sys, os, re, zlib, logging, math, struct
 import serialhdl, msgproto, pins, chelper, clocksync
 
 class error(Exception):
@@ -420,7 +420,12 @@ class MCU_digital_out:
         self._start_value = self._shutdown_value = self._invert
         self._max_duration = 2.
         self._last_clock = 0
+        mcu.get_printer().register_event_handler("mcu:recovered",
+                                                 self._handle_recovered)
         self._set_cmd = None
+    def _handle_recovered(self, name):
+        if name == self._mcu.get_name():
+            self._last_clock = 0
     def get_mcu(self):
         return self._mcu
     def setup_max_duration(self, max_duration):
@@ -465,9 +470,14 @@ class MCU_pwm:
         self._invert = pin_params['invert']
         self._start_value = self._shutdown_value = float(self._invert)
         self._last_clock = 0
+        mcu.get_printer().register_event_handler("mcu:recovered",
+                                                 self._handle_recovered)
         self._last_value = .0
         self._pwm_max = 0.
         self._set_cmd = None
+    def _handle_recovered(self, name):
+        if name == self._mcu.get_name():
+            self._last_clock = 0
     def get_mcu(self):
         return self._mcu
     def setup_max_duration(self, max_duration):
@@ -721,7 +731,10 @@ class MCURestartHelper:
         mbaud = msgparser.get_constant('SERIAL_BAUD', None)
         if self._restart_method is None and mbaud is None and not ext_only:
             self._restart_method = 'command'
-        if msgparser.get_constant('CANBUS_BRIDGE', 0):
+        # A firmware bridging to another mcu must be restarted last, as the
+        # reset command for that mcu travels through it
+        if (msgparser.get_constant('CANBUS_BRIDGE', 0)
+            or msgparser.get_constant('RESERVE_PINS_uart1_bridge', None)):
             self._is_mcu_bridge = True
             self._printer.register_event_handler("klippy:firmware_restart",
                                                  self._firmware_restart_bridge)
@@ -803,6 +816,8 @@ class MCUConnectHelper:
         self._emergency_stop_cmd = None
         self._is_shutdown = self._is_timeout = False
         self._shutdown_msg = ""
+        # Optional handler for restarting a faulted mcu without a shutdown
+        self._recovery = None
         # Register handlers
         printer.register_event_handler("klippy:mcu_identify",
                                        self._mcu_identify)
@@ -833,7 +848,11 @@ class MCUConnectHelper:
             "MCU shutdown", {"reason": msg, "mcu": self._name,
                              "event_type": event_type,
                              "shutdown_clock": shutdown_clock})
+    def set_recovery(self, recovery):
+        self._recovery = recovery
     def _handle_starting(self, params):
+        if self._recovery is not None and self._recovery.note_restart():
+            return
         if not self._is_shutdown:
             self._printer.invoke_async_shutdown("MCU '%s' spontaneous restart"
                                                 % (self._name,))
@@ -910,9 +929,11 @@ class MCUConnectHelper:
         if (self._clocksync.is_active() or self._mcu.is_fileoutput()
             or self._is_timeout):
             return
-        self._is_timeout = True
         logging.info("Timeout with MCU '%s' (eventtime=%f)",
                      self._name, eventtime)
+        if self._recovery is not None and self._recovery.note_timeout():
+            return
+        self._is_timeout = True
         self._printer.invoke_shutdown("Lost communication with MCU '%s'" % (
             self._name,))
         self._serial.abort_wait_acks()
@@ -1058,6 +1079,20 @@ class MCUConfigHelper:
             raise error("Can not update MCU '%s' config as it is shutdown" % (
                 self._name,))
         return config_params
+    def reconfigure(self):
+        # Send the existing configuration to a freshly reset mcu
+        if self._send_get_config()['is_config']:
+            raise error("MCU '%s' did not reset" % (self._name,))
+        def new_query_slot(m):
+            return "%s%d" % (m.group(1),
+                             self._config_helper.get_query_slot(int(m.group(2))))
+        init_cmds = [
+            re.sub(r"^(\S+ oid=(\d+) .*?\bclock=)\d+",
+                   new_query_slot, cmd)
+            for cmd in self._init_cmds]
+        self._send_cfg_init_commands(self._config_cmds + init_cmds)
+        if not self._send_get_config()['is_config']:
+            raise error("Unable to configure MCU '%s'" % (self._name,))
     def _connect(self):
         # Finalize the config and check if a restart is needed
         restart_helper = self._conn_helper.get_restart_helper()
@@ -1197,6 +1232,15 @@ class MCU:
         return self._config_helper.get_query_slot(oid)
     def seconds_to_clock(self, time):
         return self._config_helper.seconds_to_clock(time)
+    # Fault recovery
+    def set_recovery(self, recovery):
+        self._conn_helper.set_recovery(recovery)
+    def recover(self):
+        self._serial.reset_session()
+        self._clocksync.reconnect()
+        self._config_helper.reconfigure()
+        # The mcu clock restarted; drop scheduling limits from before
+        self._printer.send_event("mcu:recovered", self._name)
     # Command Handler helpers
     def min_schedule_time(self):
         return MIN_SCHEDULE_TIME

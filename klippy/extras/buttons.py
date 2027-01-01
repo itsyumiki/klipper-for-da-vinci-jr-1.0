@@ -23,6 +23,10 @@ class MCU_buttons:
         self.invert = self.last_button = 0
         self.ack_cmd = None
         self.ack_count = 0
+        printer.register_event_handler("mcu:recovered", self._handle_recovered)
+    def _handle_recovered(self, name):
+        if name == self.mcu.get_name():
+            self.ack_count = 0
     def setup_buttons(self, pins, callback):
         mask = 0
         shift = len(self.pin_list)

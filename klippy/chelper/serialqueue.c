@@ -946,6 +946,68 @@ serialqueue_send(struct serialqueue *sq, struct command_queue *cq, uint8_t *msg
     serialqueue_send_one(sq, cq, qm);
 }
 
+// Move a message awaiting notification to the receive queue
+static void
+abort_message(struct serialqueue *sq, struct queue_message *qm)
+{
+    list_del(&qm->node);
+    if (!qm->notify_id) {
+        message_free(qm);
+        return;
+    }
+    qm->len = 0;
+    qm->sent_time = qm->receive_time = get_monotonic();
+    struct list_head msgs;
+    list_init(&msgs);
+    list_add_tail(&qm->node, &msgs);
+    receive_append_wake(&sq->receiver, &msgs);
+}
+
+static void
+abort_queue(struct serialqueue *sq, struct list_head *root)
+{
+    while (!list_empty(root))
+        abort_message(sq, list_first_entry(root, struct queue_message, node));
+}
+
+// Discard all pending traffic and restart the sequence numbering, as
+// for a newly opened port.  Used when only the micro-controller (and not
+// the port to it) has been reset.
+void __visible
+serialqueue_reset(struct serialqueue *sq)
+{
+    pthread_mutex_lock(&sq->lock);
+    message_queue_free(&sq->sent_queue);
+    abort_queue(sq, &sq->notify_queue);
+    while (!list_empty(&sq->ready_queues)) {
+        struct command_queue *cq = list_first_entry(
+            &sq->ready_queues, struct command_queue, ready.node);
+        list_del(&cq->ready.node);
+        abort_queue(sq, &cq->ready.msg_queue);
+    }
+    pthread_mutex_lock(&sq->transmit_requests.lock);
+    while (!list_empty(&sq->transmit_requests.upcoming_queues)) {
+        struct command_queue *cq = list_first_entry(
+            &sq->transmit_requests.upcoming_queues,
+            struct command_queue, upcoming.node);
+        list_del(&cq->upcoming.node);
+        abort_queue(sq, &cq->upcoming.msg_queue);
+    }
+    sq->transmit_requests.upcoming_bytes = 0;
+    sq->transmit_requests.min_release_clock = MAX_CLOCK;
+    sq->transmit_requests.need_kick_clock = MAX_CLOCK;
+    pthread_mutex_unlock(&sq->transmit_requests.lock);
+    sq->send_seq = sq->receive_seq = 1;
+    sq->ignore_nak_seq = sq->last_ack_seq = 0;
+    sq->retransmit_seq = sq->rtt_sample_seq = 0;
+    sq->ready_bytes = sq->need_ack_bytes = sq->last_ack_bytes = 0;
+    sq->srtt = sq->rttvar = 0.;
+    sq->rto = MIN_RTO;
+    sq->need_sync = 1;
+    pthread_mutex_unlock(&sq->lock);
+    kick_bg_thread(sq);
+}
+
 // Return a message read from the serial port (or wait for one if none
 // available)
 void __visible

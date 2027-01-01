@@ -43,9 +43,17 @@ class Fan:
         # Register callbacks
         self.printer.register_event_handler("gcode:request_restart",
                                             self._handle_request_restart)
+        self.printer.register_event_handler("mcu:recovered",
+                                            self._handle_recovered)
 
     def get_mcu(self):
         return self.mcu_fan.get_mcu()
+    def _handle_recovered(self, name):
+        if name != self.mcu_fan.get_mcu().get_name():
+            return
+        # The pin is back at its default; send the requested speed again
+        self.last_fan_value = 0.
+        self.set_speed(self.last_req_value)
     def _apply_speed(self, print_time, value):
         if value < self.off_below:
             value = 0.

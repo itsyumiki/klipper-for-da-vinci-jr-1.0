@@ -50,6 +50,15 @@ class ClockSync:
         self.cmd_queue = serial.alloc_command_queue()
         serial.register_response(self._handle_clock, 'clock')
         self.reactor.update_timer(self.get_clock_timer, self.reactor.NOW)
+    def reconnect(self):
+        # The mcu was reset: forget everything learned about its clock
+        self.reactor.update_timer(self.get_clock_timer, self.reactor.NEVER)
+        self.queries_pending = 0
+        self.time_variance = self.clock_covariance = 0.
+        self.min_half_rtt = 999999999.9
+        self.min_rtt_time = 0.
+        self.serial.set_clock_est(self.mcu_freq, self.reactor.monotonic(), 0)
+        self.connect(self.serial)
     def connect_file(self, serial, pace=False):
         self.serial = serial
         self.mcu_freq = serial.msgparser.get_constant_float('CLOCK_FREQ')
