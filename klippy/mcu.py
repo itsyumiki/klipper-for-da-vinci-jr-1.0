@@ -1079,6 +1079,11 @@ class MCUConfigHelper:
             raise error("Can not update MCU '%s' config as it is shutdown" % (
                 self._name,))
         return config_params
+    def is_configured(self):
+        get_config_cmd = self._mcu.lookup_query_command(
+            "get_config",
+            "config is_config=%c crc=%u is_shutdown=%c move_count=%hu")
+        return get_config_cmd.send()['is_config']
     def reconfigure(self):
         # Send the existing configuration to a freshly reset mcu
         if self._send_get_config()['is_config']:
@@ -1235,6 +1240,8 @@ class MCU:
     # Fault recovery
     def set_recovery(self, recovery):
         self._conn_helper.set_recovery(recovery)
+    def is_configured(self):
+        return self._config_helper.is_configured()
     def recover(self):
         self._serial.reset_session()
         self._clocksync.reconnect()

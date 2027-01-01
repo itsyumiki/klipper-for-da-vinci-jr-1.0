@@ -10,6 +10,7 @@ import logging
 
 RESET_TIME = 0.100
 BOOT_TIME = 0.500
+CHECK_TIME = 1.000
 
 class MCURecovery:
     def __init__(self, config):
@@ -23,12 +24,31 @@ class MCURecovery:
         self.fault_count = 0
         self.recovering = False
         self.reset_pin = self.mcu = None
+        # Serializes the periodic check with a recovery
+        self.lock = self.reactor.mutex()
         self.heaters = self.printer.load_object(config, 'heaters')
         self.printer.register_event_handler("klippy:ready", self._handle_ready)
     def _handle_ready(self):
         self.mcu = self.printer.lookup_object('mcu ' + self.name)
         self.reset_pin = self.printer.lookup_object(self.reset_pin_name)
         self.mcu.set_recovery(self)
+        self.reactor.register_timer(self._check_config,
+                                    self.reactor.monotonic() + CHECK_TIME)
+    def _check_config(self, eventtime):
+        # A quick reboot can go unnoticed, as the link may resynchronize on
+        # its own, so ask the mcu whether it still has its configuration
+        if self.printer.is_shutdown():
+            return self.reactor.NEVER
+        if not self.recovering:
+            with self.lock:
+                try:
+                    if not self.mcu.is_configured():
+                        self._fault("restarted")
+                except Exception:
+                    # No response; the timeout check handles that
+                    logging.info("MCU '%s' did not answer the config check",
+                                 self.name)
+        return self.reactor.monotonic() + CHECK_TIME
     def get_status(self, eventtime):
         return {'recovering': self.recovering,
                 'fault_count': self.fault_count}
@@ -82,7 +102,8 @@ class MCURecovery:
             self._set_reset_pin(1., RESET_TIME)
             self.reactor.pause(self.reactor.monotonic()
                                + 0.200 + RESET_TIME + BOOT_TIME)
-            self.mcu.recover()
+            with self.lock:
+                self.mcu.recover()
         except Exception as e:
             logging.exception("MCU '%s' recovery failed", self.name)
             self.printer.invoke_shutdown(
