@@ -102,6 +102,9 @@ class MCURecovery:
             self._set_reset_pin(1., RESET_TIME)
             self.reactor.pause(self.reactor.monotonic()
                                + 0.200 + RESET_TIME + BOOT_TIME)
+            # A config check may be waiting for a reply that will never
+            # come while it holds the lock; dropping the session releases it
+            self.mcu.reset_session()
             with self.lock:
                 self.mcu.recover()
         except Exception as e:

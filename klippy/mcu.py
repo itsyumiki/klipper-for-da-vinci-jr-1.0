@@ -1242,8 +1242,10 @@ class MCU:
         self._conn_helper.set_recovery(recovery)
     def is_configured(self):
         return self._config_helper.is_configured()
-    def recover(self):
+    def reset_session(self):
         self._serial.reset_session()
+    def recover(self):
+        self.reset_session()
         self._clocksync.reconnect()
         self._config_helper.reconfigure()
         # The mcu clock restarted; drop scheduling limits from before
