@@ -1088,12 +1088,18 @@ class MCUConfigHelper:
         # Send the existing configuration to a freshly reset mcu
         if self._send_get_config()['is_config']:
             raise error("MCU '%s' did not reset" % (self._name,))
-        def new_query_slot(m):
-            return "%s%d" % (m.group(1),
-                             self.get_query_slot(int(m.group(2))))
+        def new_clock(m):
+            # Output updates must stay in clock order, and new ones may be
+            # sent right away, so don't schedule initial values far ahead
+            if m.group(0).startswith("queue_digital_out "):
+                curtime = self._reactor.monotonic()
+                print_time = self._mcu.estimated_print_time(curtime) + 0.050
+                clock = self._mcu.print_time_to_clock(print_time)
+            else:
+                clock = self.get_query_slot(int(m.group(2)))
+            return "%s%d" % (m.group(1), clock)
         init_cmds = [
-            re.sub(r"^(\S+ oid=(\d+) .*?\bclock=)\d+",
-                   new_query_slot, cmd)
+            re.sub(r"^(\S+ oid=(\d+) .*?\bclock=)\d+", new_clock, cmd)
             for cmd in self._init_cmds]
         self._send_cfg_init_commands(self._config_cmds + init_cmds)
         if not self._send_get_config()['is_config']:
