@@ -23,6 +23,7 @@ class MCURecovery:
         self.fault_count = 0
         self.recovering = False
         self.reset_pin = self.mcu = None
+        self.heaters = self.printer.load_object(config, 'heaters')
         self.printer.register_event_handler("klippy:ready", self._handle_ready)
     def _handle_ready(self):
         self.mcu = self.printer.lookup_object('mcu ' + self.name)
@@ -58,7 +59,7 @@ class MCURecovery:
         self.recovering = True
         msg = "MCU '%s' %s; heaters off, print paused" % (self.name, reason)
         logging.warning(msg)
-        self.printer.lookup_object('heaters').turn_off_all_heaters()
+        self.heaters.turn_off_all_heaters()
         print_stats = self.printer.lookup_object('print_stats', None)
         pause = self.printer.lookup_object('pause_resume', None)
         printing = (print_stats is not None and pause is not None

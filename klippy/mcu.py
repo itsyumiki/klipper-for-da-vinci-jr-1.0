@@ -1085,7 +1085,7 @@ class MCUConfigHelper:
             raise error("MCU '%s' did not reset" % (self._name,))
         def new_query_slot(m):
             return "%s%d" % (m.group(1),
-                             self._config_helper.get_query_slot(int(m.group(2))))
+                             self.get_query_slot(int(m.group(2))))
         init_cmds = [
             re.sub(r"^(\S+ oid=(\d+) .*?\bclock=)\d+",
                    new_query_slot, cmd)

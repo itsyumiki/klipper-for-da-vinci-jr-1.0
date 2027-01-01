@@ -27,5 +27,5 @@ heater output must be off while the LPC is held in reset.
 Builds both firmwares, stops Klipper, flashes the SAM4E8E (software boot
 loader entry, no erase jumper) and then the LPC1115 through the SAM, and
 starts Klipper again. Use `--only sam` or `--only lpc` for one of them.
-Run it as root (it uses systemctl). Needs `lib/bossac/bin/bossac`
-(`make -C lib/bossac`) and pyserial.
+Run it as root (it uses systemctl) with a Python that has pyserial;
+`lib/bossac` is built if missing.

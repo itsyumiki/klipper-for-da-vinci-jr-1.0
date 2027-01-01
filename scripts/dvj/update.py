@@ -9,10 +9,13 @@
 # The LPC1115 is flashed through the SAM's UART1 bridge, with its reset
 # and ISP pins driven by the SAM while Klipper is stopped.
 import argparse, glob, json, os, socket, subprocess, sys, time
+import serial
 
 KLIPPER = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 sys.path.insert(0, os.path.join(KLIPPER, 'klippy'))
+sys.path.insert(0, os.path.join(KLIPPER, 'scripts'))
 import reactor, serialhdl
+from flash_usb import enter_bootloader
 from image import validate
 from lpc_isp import LpcIsp
 
@@ -20,6 +23,7 @@ PORTS = ['/dev/serial/by-id', '/dev/hostdev/serial/by-id']
 TARGETS = {'sam': 'sam4e8e-uart-bridge', 'lpc': 'lpc1115'}
 API_SOCKET = os.path.expanduser('~/printer_data/comms/klippy.sock')
 PC15_RESET, PC13_ISP = 0, 1
+BOSSAC = 'lib/bossac/bin/bossac'
 
 def find_port(interface):
     for base in PORTS:
@@ -43,10 +47,12 @@ def build(target):
     with open(os.path.join(KLIPPER, 'test/configs',
                            TARGETS[target] + '.config')) as f:
         config = f.read()
+    # "clean" removes the output directory, including the config in it
+    run(*(cmd + ['clean']))
+    os.makedirs(os.path.join(KLIPPER, cmd[1].split('=')[1]), exist_ok=True)
     with open(os.path.join(KLIPPER, cmd[2].split('=')[1]), 'w') as f:
         f.write(config)
     run(*(cmd + ['olddefconfig']))
-    run(*(cmd + ['clean']))
     run(*(cmd + ['-j4']))
 
 def check_not_printing():
@@ -67,18 +73,36 @@ def check_not_printing():
     if state in ('printing', 'paused'):
         sys.exit('refusing to flash: a print is %s' % (state,))
 
-def flash_sam():
-    if find_port('if00') is None:
-        sys.exit('SAM not found. If a flash was interrupted it is waiting in'
-                 ' its boot loader: run "make flash FLASH_DEVICE=<its tty>"'
-                 ' with OUT=out/dvj-sam/')
-    run(*make('sam', 'flash', 'FLASH_DEVICE=' + find_port('if00')))
+def find_sam_loader():
+    for base in PORTS:
+        ports = glob.glob('%s/usb-*03eb_6124*' % (base,))
+        if len(ports) == 1:
+            return os.path.realpath(ports[0])
+    return None
+
+def wait_for(found, what):
     for i in range(100):
-        if find_port('if00') and find_port('if02'):
+        res = found()
+        if res:
             time.sleep(1.)
-            return
+            return res
         time.sleep(.2)
-    sys.exit('SAM did not come back after flashing')
+    sys.exit('%s did not appear; rerun this script to retry' % (what,))
+
+def flash_sam():
+    # A SAM left in its ROM boot loader by an earlier failure is used as is
+    if not find_sam_loader():
+        port = find_port('if00')
+        if port is None:
+            sys.exit('neither Klipper nor the SAM boot loader was found')
+        enter_bootloader(port)
+    port = wait_for(find_sam_loader, 'SAM boot loader')
+    if not os.path.exists(os.path.join(KLIPPER, BOSSAC)):
+        run('make', '-C', 'lib/bossac')
+    run(BOSSAC, '-U', '-p', port, '-e', '-w', 'out/dvj-sam/klipper.bin', '-v')
+    # Set the boot-from-flash bit and reset
+    run(BOSSAC, '-U', '-p', port, '-b', '-R')
+    wait_for(lambda: find_port('if00') and find_port('if02'), 'SAM')
 
 class SamPins:
     # Drive the LPC reset and ISP pins through the SAM's Klipper firmware
@@ -115,7 +139,6 @@ class SamPins:
         self.ser.disconnect()
 
 def flash_lpc():
-    import serial
     with open(os.path.join(KLIPPER, 'out/dvj-lpc/klipper.bin'), 'rb') as f:
         image = validate(f.read())
     error = []
