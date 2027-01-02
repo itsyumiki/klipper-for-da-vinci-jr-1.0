@@ -24,13 +24,13 @@ heater output must be off while the LPC is held in reset.
 
     ~/klippy-env/bin/python ~/klipper/scripts/dvj/update.py
 
-After flashing the SAM the board may not come back on USB until it is power
-cycled (seen on the first flash from the host). If so, power cycle it and
-run again with `--only lpc`.
+After flashing the SAM the script asks you to power cycle the printer and
+waits up to 10 minutes for it. A software reset after a flash has left the
+SAM hung, so the script does not send one.
 
-Builds both firmwares, stops Klipper, flashes the SAM4E8E (software boot
-loader entry, no erase jumper) and then the LPC1115 through the SAM, and
-starts Klipper again. Use `--only sam` or `--only lpc` for one of them.
+Builds both firmwares, stops Klipper, flashes the LPC1115 through the SAM and
+then the SAM4E8E (software boot loader entry, no erase jumper), and starts
+Klipper again. Use `--only sam` or `--only lpc` for one of them.
 Run it as root (it uses systemctl) with a Python that has pyserial;
 `lib/bossac` is built if missing.
 

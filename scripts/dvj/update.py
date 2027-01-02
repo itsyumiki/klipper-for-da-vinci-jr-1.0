@@ -80,8 +80,8 @@ def find_sam_loader():
             return os.path.realpath(ports[0])
     return None
 
-def wait_for(found, what):
-    for i in range(100):
+def wait_for(found, what, timeout=20.):
+    for i in range(int(timeout / .2)):
         res = found()
         if res:
             time.sleep(1.)
@@ -102,12 +102,15 @@ def flash_sam():
                  ' the host needs a udev rule giving USB ID 03eb:6124 mode 0666;'
                  ' then rerun this script' % (port,))
     if not os.path.exists(os.path.join(KLIPPER, BOSSAC)):
-        run('make', '-C', 'lib/bossac')
+        run('make', '-C', 'lib/bossac', 'bin/bossac')
     run(BOSSAC, '-U', '-p', port, '-e', '-w', 'out/dvj-sam/klipper.bin', '-v')
-    # Set the boot-from-flash bit and reset
-    run(BOSSAC, '-U', '-p', port, '-b', '-R')
+    # Set the boot-from-flash bit.  Do not reset: after a flash, a software
+    # reset can leave the SAM hung, while a power cycle boots it cleanly
+    run(BOSSAC, '-U', '-p', port, '-b')
+    print('\n*** Power cycle the printer now (off 10 s, then on) ***\n',
+          flush=True)
     wait_for(lambda: find_port('if00') and find_port('if02'),
-             'The flashed SAM (power cycle the printer, then use --only lpc)')
+             'The flashed SAM (power cycle the printer)', timeout=600.)
 
 class SamPins:
     # Drive the LPC reset and ISP pins through the SAM's Klipper firmware
@@ -188,10 +191,12 @@ def main():
             build(target)
     run('systemctl', 'stop', 'klipper')
     try:
-        if 'sam' in targets:
-            flash_sam()
-        if 'lpc' in targets:
-            flash_lpc()
+        # The LPC goes first, as flashing the SAM ends in a power cycle.  A
+        # SAM stuck in its boot loader can't reach the LPC, so it goes first.
+        order = ['sam', 'lpc'] if find_sam_loader() else ['lpc', 'sam']
+        for target in order:
+            if target in targets:
+                {'sam': flash_sam, 'lpc': flash_lpc}[target]()
     finally:
         run('systemctl', 'start', 'klipper')
     print('done')
