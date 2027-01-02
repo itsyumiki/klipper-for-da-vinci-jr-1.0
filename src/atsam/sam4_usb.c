@@ -18,6 +18,18 @@
 #define CSR_BULK_OUT (UDP_CSR_EPTYPE_BULK_OUT | UDP_CSR_EPEDS)
 #define CSR_BULK_IN (UDP_CSR_EPTYPE_BULK_IN | UDP_CSR_EPEDS)
 
+// UDP_CSR writes cross into the 48Mhz USB clock domain, and a read or write
+// made before that finishes sees the old flags.  The datasheet asks for up to
+// 3 UDPCK plus 5 peripheral clock cycles; this waits comfortably longer.
+static void
+usb_write_csr(uint32_t ep, uint32_t value)
+{
+    UDP->UDP_CSR[ep] = value;
+    uint_fast8_t i;
+    for (i=0; i<32; i++)
+        __NOP();
+}
+
 static void
 usb_write_packet(uint32_t ep, const uint8_t *data, uint32_t len)
 {
@@ -46,8 +58,8 @@ bulk_out_read(uint32_t ep, uint32_t *next_bk, void *data, uint_fast8_t max_len)
     if (!bk) {
         // Not ready to receive data
         if (csr & other_irqs)
-            UDP->UDP_CSR[ep] = (
-                CSR_BULK_OUT | UDP_CSR_RX_DATA_BK0 | UDP_CSR_RX_DATA_BK1);
+            usb_write_csr(
+                ep, CSR_BULK_OUT | UDP_CSR_RX_DATA_BK0 | UDP_CSR_RX_DATA_BK1);
         UDP->UDP_IER = 1<<ep;
         return -1;
     }
@@ -55,7 +67,7 @@ bulk_out_read(uint32_t ep, uint32_t *next_bk, void *data, uint_fast8_t max_len)
     if (bk == (UDP_CSR_RX_DATA_BK0 | UDP_CSR_RX_DATA_BK1))
         bk = *next_bk;
     *next_bk = bk ^ (UDP_CSR_RX_DATA_BK0 | UDP_CSR_RX_DATA_BK1);
-    UDP->UDP_CSR[ep] = CSR_BULK_OUT | *next_bk;
+    usb_write_csr(ep, CSR_BULK_OUT | *next_bk);
     return len;
 }
 
@@ -69,12 +81,12 @@ bulk_in_send(uint32_t ep, void *data, uint_fast8_t len)
     if (csr & UDP_CSR_TXPKTRDY) {
         // Not ready to send
         if (csr & other_irqs)
-            UDP->UDP_CSR[ep] = CSR_BULK_IN | UDP_CSR_TXCOMP;
+            usb_write_csr(ep, CSR_BULK_IN | UDP_CSR_TXCOMP);
         UDP->UDP_IER = 1<<ep;
         return -1;
     }
     usb_write_packet(ep, data, len);
-    UDP->UDP_CSR[ep] = CSR_BULK_IN | UDP_CSR_TXPKTRDY;
+    usb_write_csr(ep, CSR_BULK_IN | UDP_CSR_TXPKTRDY);
     return len;
 }
 
@@ -122,7 +134,7 @@ usb_read_ep0(void *data, uint_fast8_t max_len)
     uint32_t len = usb_read_packet(0, csr, data, max_len);
     if (UDP->UDP_CSR[0] & other_irqs)
         return -2;
-    UDP->UDP_CSR[0] = CSR_EP0 | other_irqs;
+    usb_write_csr(0, CSR_EP0 | other_irqs);
     return len;
 }
 
@@ -135,13 +147,13 @@ usb_read_ep0_setup(void *data, uint_fast8_t max_len)
     if (!(csr & UDP_CSR_RXSETUP)) {
         // No data ready to read
         if (csr & other_irqs)
-            UDP->UDP_CSR[0] = CSR_EP0 | UDP_CSR_RXSETUP;
+            usb_write_csr(0, CSR_EP0 | UDP_CSR_RXSETUP);
         UDP->UDP_IER = 1<<0;
         return -1;
     }
     uint32_t len = usb_read_packet(0, csr, data, max_len);
     uint32_t dir = *(uint8_t*)data & 0x80 ? UDP_CSR_DIR : 0;
-    UDP->UDP_CSR[0] = CSR_EP0 | dir;
+    usb_write_csr(0, CSR_EP0 | dir);
     return len;
 }
 
@@ -160,14 +172,14 @@ usb_send_ep0(const void *data, uint_fast8_t len)
     }
     usb_write_packet(0, data, len);
     uint32_t dir = csr & UDP_CSR_DIR;
-    UDP->UDP_CSR[0] = CSR_EP0 | dir | UDP_CSR_TXPKTRDY | other_irqs;
+    usb_write_csr(0, CSR_EP0 | dir | UDP_CSR_TXPKTRDY | other_irqs);
     return len;
 }
 
 void
 usb_stall_ep0(void)
 {
-    UDP->UDP_CSR[0] = CSR_EP0 | UDP_CSR_FORCESTALL;
+    usb_write_csr(0, CSR_EP0 | UDP_CSR_FORCESTALL);
     UDP->UDP_IER = 1<<0;
 }
 
@@ -184,13 +196,13 @@ usb_set_address(uint_fast8_t addr)
 void
 usb_set_configure(void)
 {
-    UDP->UDP_CSR[USB_CDC_EP_ACM] = CSR_ACM;
-    UDP->UDP_CSR[USB_CDC_EP_BULK_OUT] = CSR_BULK_OUT;
-    UDP->UDP_CSR[USB_CDC_EP_BULK_IN] = CSR_BULK_IN;
+    usb_write_csr(USB_CDC_EP_ACM, CSR_ACM);
+    usb_write_csr(USB_CDC_EP_BULK_OUT, CSR_BULK_OUT);
+    usb_write_csr(USB_CDC_EP_BULK_IN, CSR_BULK_IN);
 #if CONFIG_USB_CDC_BRIDGE
-    UDP->UDP_CSR[USB_CDC2_EP_ACM] = CSR_ACM;
-    UDP->UDP_CSR[USB_CDC2_EP_BULK_OUT] = CSR_BULK_OUT;
-    UDP->UDP_CSR[USB_CDC2_EP_BULK_IN] = CSR_BULK_IN;
+    usb_write_csr(USB_CDC2_EP_ACM, CSR_ACM);
+    usb_write_csr(USB_CDC2_EP_BULK_OUT, CSR_BULK_OUT);
+    usb_write_csr(USB_CDC2_EP_BULK_IN, CSR_BULK_IN);
 #endif
     UDP->UDP_GLB_STAT |= UDP_GLB_STAT_CONFG;
 }
@@ -201,7 +213,7 @@ handle_end_reset(void)
 {
     UDP->UDP_ICR = UDP_ISR_ENDBUSRES;
 
-    UDP->UDP_CSR[0] = CSR_EP0;
+    usb_write_csr(0, CSR_EP0);
     UDP->UDP_IER = 1<<0;
 
     UDP->UDP_TXVC = UDP_TXVC_PUON;
