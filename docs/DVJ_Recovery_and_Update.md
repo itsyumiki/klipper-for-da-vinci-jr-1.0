@@ -29,3 +29,10 @@ loader entry, no erase jumper) and then the LPC1115 through the SAM, and
 starts Klipper again. Use `--only sam` or `--only lpc` for one of them.
 Run it as root (it uses systemctl) with a Python that has pyserial;
 `lib/bossac` is built if missing.
+
+When Klipper runs in a container with the host's /dev passed through, the
+host must make both USB identities accessible, for example in
+/etc/udev/rules.d/99-klipper-printer.rules:
+
+    SUBSYSTEM=="tty", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="614e", MODE="0666"
+    SUBSYSTEM=="tty", ATTRS{idVendor}=="03eb", ATTRS{idProduct}=="6124", MODE="0666"

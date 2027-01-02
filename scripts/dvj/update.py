@@ -97,6 +97,10 @@ def flash_sam():
             sys.exit('neither Klipper nor the SAM boot loader was found')
         enter_bootloader(port)
     port = wait_for(find_sam_loader, 'SAM boot loader')
+    if not os.access(port, os.R_OK | os.W_OK):
+        sys.exit('no permission for the SAM boot loader at %s.  In a container,'
+                 ' the host needs a udev rule giving USB ID 03eb:6124 mode 0666;'
+                 ' then rerun this script' % (port,))
     if not os.path.exists(os.path.join(KLIPPER, BOSSAC)):
         run('make', '-C', 'lib/bossac')
     run(BOSSAC, '-U', '-p', port, '-e', '-w', 'out/dvj-sam/klipper.bin', '-v')
