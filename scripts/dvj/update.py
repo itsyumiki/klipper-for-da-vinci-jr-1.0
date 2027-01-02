@@ -87,7 +87,7 @@ def wait_for(found, what):
             time.sleep(1.)
             return res
         time.sleep(.2)
-    sys.exit('%s did not appear; rerun this script to retry' % (what,))
+    sys.exit('%s did not appear' % (what,))
 
 def flash_sam():
     # A SAM left in its ROM boot loader by an earlier failure is used as is
@@ -106,7 +106,8 @@ def flash_sam():
     run(BOSSAC, '-U', '-p', port, '-e', '-w', 'out/dvj-sam/klipper.bin', '-v')
     # Set the boot-from-flash bit and reset
     run(BOSSAC, '-U', '-p', port, '-b', '-R')
-    wait_for(lambda: find_port('if00') and find_port('if02'), 'SAM')
+    wait_for(lambda: find_port('if00') and find_port('if02'),
+             'The flashed SAM (power cycle the printer, then use --only lpc)')
 
 class SamPins:
     # Drive the LPC reset and ISP pins through the SAM's Klipper firmware
