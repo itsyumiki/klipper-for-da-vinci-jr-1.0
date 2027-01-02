@@ -19,7 +19,9 @@ from flash_usb import enter_bootloader
 from image import validate
 from lpc_isp import LpcIsp
 
-PORTS = ['/dev/serial/by-id', '/dev/hostdev/serial/by-id']
+# A container is given only the printer's USB port, as fixed device nodes
+# that carry both the Klipper firmware and the ROM boot loader
+NODES = {'if00': '/dev/klipper/main', 'if02': '/dev/klipper/lpc'}
 TARGETS = {'sam': 'sam4e8e-uart-bridge', 'lpc': 'lpc1115'}
 API_SOCKET = os.path.expanduser('~/printer_data/comms/klippy.sock')
 PC15_RESET, PC13_ISP = 0, 1
@@ -28,12 +30,23 @@ BOSSAC = 'lib/bossac/bin/bossac'
 # asserts the external reset line, and it has left this board hung
 RSTC_CR, RSTC_RESET = 0x400E1800, 0xA5000005
 
+def usb_id(port):
+    try:
+        dev = os.stat(port).st_rdev
+        usbdev = os.path.realpath('/sys/dev/char/%d:%d/device/..'
+                                  % (os.major(dev), os.minor(dev)))
+        with open(usbdev + '/idVendor') as vendor:
+            with open(usbdev + '/idProduct') as product:
+                return vendor.read().strip() + ':' + product.read().strip()
+    except OSError:
+        return None
+
 def find_port(interface):
-    for base in PORTS:
-        ports = glob.glob('%s/usb-Klipper_sam4e8e_*-%s' % (base, interface))
-        if len(ports) == 1:
-            return ports[0]
-    return None
+    if usb_id(NODES[interface]) == '1d50:614e':
+        return NODES[interface]
+    ports = glob.glob('/dev/serial/by-id/usb-Klipper_sam4e8e_*-%s'
+                      % (interface,))
+    return ports[0] if len(ports) == 1 else None
 
 def run(*args):
     print('+ ' + ' '.join(args), flush=True)
@@ -77,11 +90,10 @@ def check_not_printing():
         sys.exit('refusing to flash: a print is %s' % (state,))
 
 def find_sam_loader():
-    for base in PORTS:
-        ports = glob.glob('%s/usb-*03eb_6124*' % (base,))
-        if len(ports) == 1:
-            return os.path.realpath(ports[0])
-    return None
+    if usb_id(NODES['if00']) == '03eb:6124':
+        return NODES['if00']
+    ports = glob.glob('/dev/serial/by-id/usb-*03eb_6124*')
+    return os.path.realpath(ports[0]) if len(ports) == 1 else None
 
 def wait_for(found, what, timeout=20.):
     for i in range(int(timeout / .2)):
@@ -109,9 +121,8 @@ def flash_sam():
         enter_bootloader(port)
     port = wait_for(find_sam_loader, 'SAM boot loader')
     if not os.access(port, os.R_OK | os.W_OK):
-        sys.exit('no permission for the SAM boot loader at %s.  In a container,'
-                 ' the host needs a udev rule giving USB ID 03eb:6124 mode 0666;'
-                 ' then rerun this script' % (port,))
+        sys.exit('no permission for the SAM boot loader at %s.  Give it read'
+                 ' and write access, then rerun this script' % (port,))
     if not os.path.exists(os.path.join(KLIPPER, BOSSAC)):
         run('make', '-C', 'lib/bossac', 'bin/bossac')
     run(BOSSAC, '-U', '-p', port, '-e', '-w', 'out/dvj-sam/klipper.bin', '-v')

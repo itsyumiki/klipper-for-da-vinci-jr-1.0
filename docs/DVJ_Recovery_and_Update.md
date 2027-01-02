@@ -34,9 +34,24 @@ Klipper again. Use `--only sam` or `--only lpc` for one of them.
 Run it as root (it uses systemctl) with a Python that has pyserial;
 `lib/bossac` is built if missing.
 
-When Klipper runs in a container with the host's /dev passed through, the
-host must make both USB identities accessible, for example in
-/etc/udev/rules.d/99-klipper-printer.rules:
+## Running Klipper in a container
 
-    SUBSYSTEM=="tty", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="614e", MODE="0666"
-    SUBSYSTEM=="tty", ATTRS{idVendor}=="03eb", ATTRS{idProduct}=="6124", MODE="0666"
+Give the container only the printer's USB port.  A udev rule on the host
+creates device nodes for that port, and the container gets that directory
+as `/dev/klipper`.  The same node serves Klipper and the SAM boot loader.
+Replace `1-3.3` with the port in use (see `dmesg`); the printer has to stay
+on it.  In /etc/udev/rules.d/99-klipper-printer.rules:
+
+    SUBSYSTEM=="mem", KERNEL=="null", ACTION=="add", RUN+="/bin/mkdir -p /dev/klipper"
+    SUBSYSTEM=="tty", KERNELS=="1-3.3:1.0", ACTION=="add", RUN+="/bin/sh -c 'mkdir -p /dev/klipper; rm -f /dev/klipper/main; mknod -m 0666 /dev/klipper/main c %M %m'"
+    SUBSYSTEM=="tty", KERNELS=="1-3.3:1.2", ACTION=="add", RUN+="/bin/sh -c 'mkdir -p /dev/klipper; rm -f /dev/klipper/lpc; mknod -m 0666 /dev/klipper/lpc c %M %m'"
+    SUBSYSTEM=="tty", KERNELS=="1-3.3:1.0", ACTION=="remove", RUN+="/bin/rm -f /dev/klipper/main"
+    SUBSYSTEM=="tty", KERNELS=="1-3.3:1.2", ACTION=="remove", RUN+="/bin/rm -f /dev/klipper/lpc"
+
+With incus (other container managers also need to allow character major 166):
+
+    incus config set <name> raw.lxc "lxc.cgroup2.devices.allow = c 166:* rwm"
+    incus config device add <name> klipper-ports disk source=/dev/klipper path=/dev/klipper
+
+Then use `serial: /dev/klipper/main` for `[mcu]` and `serial: /dev/klipper/lpc`
+for `[mcu lpc1115]`.
