@@ -126,8 +126,10 @@ class SamPins:
                           ' default_value=1 max_duration=0' % (oid, pin))
         self.ser.send('finalize_config crc=0')
     def _connect(self):
+        # After a reset the SAM can take several seconds to reappear
+        port = wait_for(lambda: find_port('if00'), 'SAM')
         ser = serialhdl.SerialReader(self.reactor)
-        ser.connect_uart(find_port('if00'), 250000)
+        ser.connect_uart(port, 250000)
         return ser
     def set(self, oid, value, delay):
         self.ser.send('update_digital_out oid=%d value=%d' % (oid, value))
