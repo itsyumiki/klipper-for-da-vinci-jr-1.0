@@ -24,6 +24,9 @@ TARGETS = {'sam': 'sam4e8e-uart-bridge', 'lpc': 'lpc1115'}
 API_SOCKET = os.path.expanduser('~/printer_data/comms/klippy.sock')
 PC15_RESET, PC13_ISP = 0, 1
 BOSSAC = 'lib/bossac/bin/bossac'
+# SAM4E reset controller: reset the core and peripherals.  "bossac -R" also
+# asserts the external reset line, and it has left this board hung
+RSTC_CR, RSTC_RESET = 0x400E1800, 0xA5000005
 
 def find_port(interface):
     for base in PORTS:
@@ -89,6 +92,14 @@ def wait_for(found, what, timeout=20.):
         time.sleep(.2)
     sys.exit('%s did not appear' % (what,))
 
+def reset_sam(port):
+    # Write the reset register with the ROM boot loader's binary protocol
+    with serial.Serial(port, 115200, timeout=1.) as ser:
+        ser.write(b'N#')
+        ser.read(2)
+        ser.write(b'W%08X,%08X#' % (RSTC_CR, RSTC_RESET))
+        ser.flush()
+
 def flash_sam():
     # A SAM left in its ROM boot loader by an earlier failure is used as is
     if not find_sam_loader():
@@ -104,13 +115,20 @@ def flash_sam():
     if not os.path.exists(os.path.join(KLIPPER, BOSSAC)):
         run('make', '-C', 'lib/bossac', 'bin/bossac')
     run(BOSSAC, '-U', '-p', port, '-e', '-w', 'out/dvj-sam/klipper.bin', '-v')
-    # Set the boot-from-flash bit.  Do not reset: after a flash, a software
-    # reset can leave the SAM hung, while a power cycle boots it cleanly
+    # Set the boot-from-flash bit, then boot the new firmware
     run(BOSSAC, '-U', '-p', port, '-b')
-    print('\n*** Power cycle the printer now (off 10 s, then on) ***\n',
-          flush=True)
-    wait_for(lambda: find_port('if00') and find_port('if02'),
-             'The flashed SAM (power cycle the printer)', timeout=600.)
+    reset_sam(port)
+    def running():
+        return find_port('if00') and find_port('if02')
+    for i in range(150):
+        if running():
+            break
+        time.sleep(.2)
+    else:
+        print('\n*** The SAM did not come back.  Power cycle the printer'
+              ' (off 10 s, then on) ***\n', flush=True)
+    wait_for(running, 'The flashed SAM (power cycle the printer)',
+             timeout=600.)
 
 class SamPins:
     # Drive the LPC reset and ISP pins through the SAM's Klipper firmware
@@ -191,7 +209,7 @@ def main():
             build(target)
     run('systemctl', 'stop', 'klipper')
     try:
-        # The LPC goes first, as flashing the SAM ends in a power cycle.  A
+        # The LPC goes first, as flashing the SAM may need a power cycle.  A
         # SAM stuck in its boot loader can't reach the LPC, so it goes first.
         order = ['sam', 'lpc'] if find_sam_loader() else ['lpc', 'sam']
         for target in order:

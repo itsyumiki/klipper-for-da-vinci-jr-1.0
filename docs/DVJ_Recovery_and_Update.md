@@ -24,9 +24,9 @@ heater output must be off while the LPC is held in reset.
 
     ~/klippy-env/bin/python ~/klipper/scripts/dvj/update.py
 
-After flashing the SAM the script asks you to power cycle the printer and
-waits up to 10 minutes for it. A software reset after a flash has left the
-SAM hung, so the script does not send one.
+The script resets the SAM after flashing it, so no one needs to be at the
+printer. If the SAM does not come back within 30 seconds, it asks for a power
+cycle and waits up to 10 minutes for it.
 
 Builds both firmwares, stops Klipper, flashes the LPC1115 through the SAM and
 then the SAM4E8E (software boot loader entry, no erase jumper), and starts
